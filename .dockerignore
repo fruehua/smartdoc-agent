@@ -1,0 +1,13 @@
+# 构建镜像时不拷进去的东西（更小更快更安全）
+.env
+chroma_db/
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.venv/
+venv/
+test_results_*.json
+.DS_Store
+.vscode/
+.idea/

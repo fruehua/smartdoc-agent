@@ -1,0 +1,13 @@
+# docker-compose：用一个文件描述"怎么把这个服务跑起来"
+# 一条命令 docker compose up 就能启动，不用记一长串 docker run 参数
+services:
+  smartdoc:                      # 服务名（自己取）
+    build: .                     # 用当前目录的 Dockerfile 构建镜像
+    container_name: smartdoc     # 容器名字
+    ports:
+      - "8000:8000"              # 左=你电脑端口，右=容器内端口（宿主:容器）
+    env_file:
+      - .env                     # 从 .env 读取密钥，注入容器（不写死在镜像里）
+    volumes:
+      - ./chroma_db:/app/chroma_db   # 把向量库挂到宿主机，容器重启数据不丢
+    restart: unless-stopped      # 容器挂了自动重启（除非你手动停）

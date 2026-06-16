@@ -1,0 +1,42 @@
+# LangChain 核心框架
+langchain>=0.1.0
+
+# LangGraph 工作流
+langgraph>=0.0.20
+
+# DeepSeek 模型集成（LangChain）
+langchain-deepseek>=0.1.0
+
+# ChromaDB 向量数据库
+chromadb>=0.4.0
+
+# 句子嵌入模型
+sentence-transformers>=2.2.0
+
+# Streamlit Web 框架
+streamlit>=1.28.0
+
+# PDF 处理
+pypdf2>=3.0.0
+
+# 用于更好的 PDF 处理（可选替代 pypdf2）
+pymupdf>=1.23.0
+
+# REST API 服务
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+
+# FastAPI 文件上传依赖
+python-multipart>=0.0.9
+
+# 从 .env 读取密钥
+python-dotenv>=1.0.0
+
+# docx / word 文档解析（loader 用到）
+python-docx>=1.1.0
+
+# RAG 评测框架（Ragas）及其依赖
+ragas>=0.2.0
+langchain-huggingface>=0.1.0
+datasets>=2.16.0
+pandas>=2.0.0

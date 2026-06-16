@@ -1,0 +1,23 @@
+# 密钥与环境变量（绝不提交）
+.env
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 向量库与本地数据（体积大、可重建）
+chroma_db/
+test_results_*.json
+
+# 系统/编辑器
+.DS_Store
+._*
+__MACOSX/
+.idea/
+.vscode/
+.coze
