@@ -1,4 +1,4 @@
-from pydoc import text
+
 from pypdf import PdfReader
 from docx import Document
 
@@ -36,7 +36,7 @@ def load_file(file_path):
         return load_docx_file(file_path)
     else:
         raise ValueError(f"不支持的文件类型: {file_path}")
-    return text
+    
 
 #切割文本（句子感知：尽量在句末标点处断开，避免把一句话切两半）
 def split_text(text, chunk_size=500, chunk_overlap=100):

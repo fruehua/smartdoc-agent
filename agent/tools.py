@@ -1,27 +1,4 @@
-from knowledge.vectorstore import VectorStore
-
-# 全局变量，存储向量数据库实例
-_vectorstore = None
-
-# 获取向量数据库实例的函数
-def get_vectorstore():
-    global _vectorstore
-    if _vectorstore is None:
-        _vectorstore = VectorStore()
-    return _vectorstore
-
-def knowledge_search(query:str) -> str:
-    """根据查询语句,返回最相关的文本块"""
-    vs = get_vectorstore()
-    results = vs.search(query, top_k=5)
-    context = ""
-    if not results:
-        return context
-    for i, doc in enumerate(results):
-        # 修正：score 是相似度距离，来源应取 source 字段
-        context += f"\n[资料{i+1}]（来源：{doc['source']}，距离：{doc['score']:.4f}）\n{doc['content']}\n"
-    return context
-
+"""工具函数：安全计算器（供 Agent 的工具调用分支使用）。"""
 # 计算器
 import ast
 import operator

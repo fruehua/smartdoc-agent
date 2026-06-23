@@ -37,7 +37,7 @@ class AgentState(TypedDict):
 class AgentWorkflow:
     """Agent 工作流类"""
     
-    def __init__(self):
+    def __init__(self, vector_store=None):
         self.llm = ChatDeepSeek(
             model=DEEPSEEK_MODEL,
             api_key=DEEPSEEK_API_KEY,
@@ -49,7 +49,8 @@ class AgentWorkflow:
             api_key=DEEPSEEK_API_KEY,
             temperature=0
         )
-        self.vector_store = VectorStore()
+        # 可传入共享的 VectorStore；不传则自建（保证只创建一份、避免重复加载模型）
+        self.vector_store = vector_store if vector_store is not None else VectorStore()
         # 多用户：按 session_id 隔离记忆，而不是所有人共用一份
         # 生产环境可换成 Redis 等带过期时间的存储，这里用内存字典演示
         self.memory_store: Dict[str, ConversationMemory] = {}

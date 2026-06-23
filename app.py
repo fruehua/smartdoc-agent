@@ -140,7 +140,8 @@ def init_session_state():
     
     if "agent" not in st.session_state:
         with st.spinner("🔧 正在初始化 Agent..."):
-            st.session_state.agent = AgentWorkflow()
+            # 复用上面的同一个 VectorStore，避免重复创建、上传与检索共用一份
+            st.session_state.agent = AgentWorkflow(vector_store=st.session_state.vector_store)
     
     if "chat_history" not in st.session_state:
         st.session_state.chat_history = []
