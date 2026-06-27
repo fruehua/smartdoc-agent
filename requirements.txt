@@ -40,3 +40,12 @@ ragas>=0.2.0
 langchain-huggingface>=0.1.0
 datasets>=2.16.0
 pandas>=2.0.0
+
+# 接口数据校验(FastAPI 依赖，显式列出)
+pydantic>=2.0
+# 可选：PDF 扫描件 OCR(不装则跳过OCR兜底，不影响正常PDF)
+# Pillow>=10.0
+# pytesseract>=0.3.10
+
+# PDF 解析(loader 用的是 pypdf，区别于上面的 pypdf2)
+pypdf>=4.0
