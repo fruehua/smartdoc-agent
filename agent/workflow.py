@@ -10,19 +10,23 @@ from agent.memory import ConversationMemory
 from config import DEEPSEEK_API_KEY, DEEPSEEK_MODEL
 from knowledge.vectorstore import VectorStore
 from knowledge.reranker import Reranker
+from knowledge.hybrid_retriever import HybridRetriever
 from agent.prompts import (
     INTENT_RECOGNITION_PROMPT,
     RAG_ANSWER_PROMPT,
     GENERAL_ANSWER_PROMPT,
     FINAL_ANSWER_PROMPT,
     TOOL_USE_PROMPT,
-    PROACTIVE_QUESTION_PROMPT
+    PROACTIVE_QUESTION_PROMPT,
+    QUERY_REWRITE_PROMPT,
 )
 
 
 class AgentState(TypedDict):
     session_id: str          # 标识是哪个会话/用户，用于隔离记忆
     use_rerank: bool         # 是否启用重排（便于做开/关对比评测）
+    use_query_rewrite: bool  # 是否启用查询改写 + 多查询
+    use_hybrid: bool         # 是否启用混合检索（向量+BM25 RRF）
     question: str
     chat_history: list
     intent: str
@@ -55,6 +59,7 @@ class AgentWorkflow:
         # 生产环境可换成 Redis 等带过期时间的存储，这里用内存字典演示
         self.memory_store: Dict[str, ConversationMemory] = {}
         self.reranker = Reranker()   # 懒加载，第一次重排时才真正加载模型
+        self.hybrid_retriever = HybridRetriever(self.vector_store)  # 混合检索器
         self.graph = self._build_graph()
 
     def _get_memory(self, session_id: str) -> ConversationMemory:
@@ -128,15 +133,83 @@ class AgentWorkflow:
         return {"general_answer_content": content}
     
     def rag_qa_node(self, state: AgentState) -> Dict[str, Any]:
+        """
+        RAG 检索节点。
+        完整管线：查询改写(可选) → 多查询检索(可选混合检索) → 合并去重 → 重排(可选) → top5
+        """
         question = state["question"]
-        if state.get("use_rerank", True):
-            # 两阶段：先向量召回较多候选（20），再用重排精选 top5
-            candidates = self.vector_store.search(question, top_k=20, max_distance=1.0)
-            results = self.reranker.rerank(question, candidates, top_k=5)
+        use_query_rewrite = state.get("use_query_rewrite", True)
+        use_hybrid = state.get("use_hybrid", True)
+        use_rerank = state.get("use_rerank", True)
+
+        # Step 1: 查询改写 → 多查询
+        if use_query_rewrite:
+            queries = self._rewrite_query(question)
         else:
-            # 关闭重排：直接取向量检索 top5（用于对比评测）
-            results = self.vector_store.search(question, top_k=5, max_distance=1.0)
+            queries = [question]
+
+        # Step 2: 每个查询分别检索
+        all_candidates_list = []
+        for q in queries:
+            if use_hybrid:
+                candidates = self.hybrid_retriever.hybrid_search(
+                    q, top_k=20, vector_top_k=20
+                )
+            else:
+                candidates = self.vector_store.search(q, top_k=20, max_distance=1.0)
+            all_candidates_list.append(candidates)
+
+        # Step 3: 合并多查询结果（按 content 去重）
+        merged = self._merge_candidates(all_candidates_list)
+
+        # Step 4: 重排（可选）
+        if use_rerank and merged:
+            results = self.reranker.rerank(question, merged, top_k=5)
+        else:
+            results = merged[:5]
+
         return {"rag_context": results}
+
+    def _rewrite_query(self, question: str) -> list[str]:
+        """
+        调用 LLM 改写查询，生成更适合检索的表达 + 1 个补充查询。
+        返回 [原问题, 改写版, 补充版] 去重后最多 3 个。
+        """
+        try:
+            prompt = QUERY_REWRITE_PROMPT.format(question=question)
+            response = self.llm.invoke(prompt)
+            lines = [
+                line.strip() for line in response.content.strip().split("\n")
+                if line.strip()
+            ]
+            # 原问题放最前面，LLM 输出接在后面，去重
+            all_queries = [question] + lines
+            seen = set()
+            result = []
+            for q in all_queries:
+                if q not in seen:
+                    seen.add(q)
+                    result.append(q)
+            return result[:3]
+        except Exception:
+            # 任何异常（API 超时、解析失败等）回退到原问题
+            return [question]
+
+    @staticmethod
+    def _merge_candidates(candidates_list: list[list[dict]]) -> list[dict]:
+        """
+        合并多查询的候选结果，按 content 去重（保留第一个出现的版本，
+        即主问题的结果优先）。
+        """
+        seen = set()
+        merged = []
+        for candidates in candidates_list:
+            for c in candidates:
+                key = c["content"]
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(c)
+        return merged
     
     def tool_use_node(self, state: AgentState) -> Dict[str, Any]:
         prompt = TOOL_USE_PROMPT.format(question=state["question"])
@@ -213,10 +286,15 @@ class AgentWorkflow:
         memory.trim_history(max_turns=20)
         return state
 
-    def run(self, question: str, session_id: str = "default", use_rerank: bool = True) -> Dict[str, Any]:
+    def run(self, question: str, session_id: str = "default",
+            use_rerank: bool = True,
+            use_query_rewrite: bool = True,
+            use_hybrid: bool = True) -> Dict[str, Any]:
         initial_state = {
             "session_id": session_id,
             "use_rerank": use_rerank,
+            "use_query_rewrite": use_query_rewrite,
+            "use_hybrid": use_hybrid,
             "question": question,
             "chat_history": [],
             "intent": "",

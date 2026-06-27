@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from knowledge.vectorstore import VectorStore
 from knowledge.loader import split_text
 from knowledge.reranker import Reranker
+from knowledge.hybrid_retriever import HybridRetriever
 
 N = int(os.getenv("EVAL_N", "50"))
 
@@ -69,23 +70,47 @@ def main():
             vs.add_documents(chunks, source_name=f"cmrc_{i}")
 
     reranker = Reranker()
-    base_hits, rerank_hits = 0, 0
+    hybrid_retriever = HybridRetriever(vs)
+    base_hits = 0
+    rerank_hits = 0
+    hybrid_hits = 0
+    hybrid_rerank_hits = 0
     for k, s in enumerate(samples, 1):
         q, gold = s["question"], s["gold_source"]
+
+        # 维度1: 纯向量（基线）
         if any(r["source"] == gold for r in vs.search(q, top_k=5)):
             base_hits += 1
+
+        # 维度2: 纯向量 + 重排
         cands = vs.search(q, top_k=20)
         if any(r["source"] == gold for r in reranker.rerank(q, cands, top_k=5)):
             rerank_hits += 1
+
+        # 维度3: 混合检索（向量 + BM25 RRF）
+        if any(r["source"] == gold for r in hybrid_retriever.hybrid_search(q, top_k=5)):
+            hybrid_hits += 1
+
+        # 维度4: 混合检索 + 重排
+        hybrid_cands = hybrid_retriever.hybrid_search(q, top_k=20)
+        if any(r["source"] == gold for r in reranker.rerank(q, hybrid_cands, top_k=5)):
+            hybrid_rerank_hits += 1
+
         if k % 10 == 0:
             print(f"  已测 {k}/{len(samples)} ...")
 
     n = len(samples) or 1
-    b, r = base_hits / n, rerank_hits / n
+    b = base_hits / n
+    r = rerank_hits / n
+    h = hybrid_hits / n
+    hr = hybrid_rerank_hits / n
     print("\n===== CMRC2018 检索召回命中率@5 (N=%d) =====" % n)
-    print(f"基线(无重排) : {b:.1%}  ({base_hits}/{n})")
-    print(f"重排后       : {r:.1%}  ({rerank_hits}/{n})")
-    print(f"提升         : {r - b:+.1%}")
+    print(f"① 纯向量(基线)             : {b:.1%}  ({base_hits}/{n})")
+    print(f"② 纯向量 + 重排            : {r:.1%}  ({rerank_hits}/{n})")
+    print(f"③ 混合检索                 : {h:.1%}  ({hybrid_hits}/{n})")
+    print(f"④ 混合检索 + 重排          : {hr:.1%}  ({hybrid_rerank_hits}/{n})")
+    print(f"提升(④ vs ①)              : {hr - b:+.1%}")
+    print(f"提升(③ vs ①)              : {h - b:+.1%}")
 
 
 if __name__ == "__main__":

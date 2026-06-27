@@ -49,3 +49,9 @@ pydantic>=2.0
 
 # PDF 解析(loader 用的是 pypdf，区别于上面的 pypdf2)
 pypdf>=4.0
+
+# BM25 稀疏检索（混合检索用）
+rank_bm25>=0.2.2
+
+# 中文分词（BM25 预处理用）
+jieba>=0.42.1
