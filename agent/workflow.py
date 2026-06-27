@@ -210,7 +210,56 @@ class AgentWorkflow:
                     seen.add(key)
                     merged.append(c)
         return merged
-    
+
+    def retrieve(self, query: str, top_k: int = 5,
+                 use_hybrid: bool = False,
+                 use_rerank: bool = False,
+                 use_query_rewrite: bool = False) -> list[dict]:
+        """
+        仅检索入口：运行完整的 RAG 检索管线（改写→检索→合并→重排），
+        但不调用 LLM 生成答案。供消融评测直接调用，保证测的是真实管线。
+
+        与 rag_qa_node 共享相同的逻辑路径。
+
+        Args:
+            query: 用户查询
+            top_k: 返回结果数
+            use_hybrid: 是否启用混合检索（向量+BM25 RRF）
+            use_rerank: 是否启用 bge-reranker 重排
+            use_query_rewrite: 是否启用查询改写+多查询
+
+        Returns:
+            [{"content":..., "source":..., "score":...}, ...] 有序的 top_k 结果
+        """
+        # Step 1: 查询改写 → 多查询
+        internat_top_k = max(20, top_k)  # 确保候选充足
+        if use_query_rewrite:
+            queries = self._rewrite_query(query)
+        else:
+            queries = [query]
+
+        # Step 2: 每个查询分别检索
+        all_candidates_list = []
+        for q in queries:
+            if use_hybrid:
+                candidates = self.hybrid_retriever.hybrid_search(
+                    q, top_k=internat_top_k, vector_top_k=internat_top_k
+                )
+            else:
+                candidates = self.vector_store.search(q, top_k=internat_top_k, max_distance=1.0)
+            all_candidates_list.append(candidates)
+
+        # Step 3: 合并多查询结果（按 content 去重）
+        merged = self._merge_candidates(all_candidates_list)
+
+        # Step 4: 重排（可选，始终用原始 query 配对打分）
+        if use_rerank and merged:
+            results = self.reranker.rerank(query, merged, top_k=top_k)
+        else:
+            results = merged[:top_k]
+
+        return results
+
     def tool_use_node(self, state: AgentState) -> Dict[str, Any]:
         prompt = TOOL_USE_PROMPT.format(question=state["question"])
         response = self.llm.invoke(prompt)
