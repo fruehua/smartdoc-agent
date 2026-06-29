@@ -1,4 +1,4 @@
-import sys, os
+import sys, os, re
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from langchain_deepseek import ChatDeepSeek
@@ -19,6 +19,7 @@ from agent.prompts import (
     TOOL_USE_PROMPT,
     PROACTIVE_QUESTION_PROMPT,
     QUERY_REWRITE_PROMPT,
+    SUMMARY_PROMPT,
 )
 
 
@@ -32,6 +33,8 @@ class AgentState(TypedDict):
     intent: str
     general_answer_content: str
     rag_context: list
+    summary_context: str
+    summary_note: str
     tool_result: str
     final_prompt: str
     answer: str
@@ -75,6 +78,7 @@ class AgentWorkflow:
         workflow.add_node("recognize_intent", self.recognize_intent_node)
         workflow.add_node("general_qa", self.general_qa_node)
         workflow.add_node("rag_qa", self.rag_qa_node)
+        workflow.add_node("summarize_doc", self.summarize_doc_node)
         workflow.add_node("tool_use", self.tool_use_node)
         workflow.add_node("build_prompt", self.build_prompt_node)
         workflow.add_node("generate_answer", self.generate_answer_node)
@@ -90,12 +94,14 @@ class AgentWorkflow:
             {
                 "普通问答": "general_qa",
                 "知识库RAG问答": "rag_qa",
+                "文档总结": "summarize_doc",
                 "工具调用": "tool_use"
             }
         )
-        
+
         workflow.add_edge("general_qa", "build_prompt")
         workflow.add_edge("rag_qa", "build_prompt")
+        workflow.add_edge("summarize_doc", "build_prompt")
         workflow.add_edge("tool_use", "build_prompt")
         workflow.add_edge("build_prompt", "generate_answer")
         workflow.add_edge("generate_answer", "proactive_question")
@@ -120,7 +126,7 @@ class AgentWorkflow:
         # 鲁棒解析：即使模型多返回了额外文字，也能从中识别出意图
         # （顺序很重要：更具体的类别放前面）
         intent = "普通问答"
-        for candidate in ["工具调用", "知识库RAG问答", "普通问答"]:
+        for candidate in ["工具调用", "文档总结", "知识库RAG问答", "普通问答"]:
             if candidate in raw:
                 intent = candidate
                 break
@@ -235,6 +241,78 @@ class AgentWorkflow:
 
         return results
 
+    # 整篇文档可喂给 LLM 的字符上限（粗略按字符算，留足生成空间，超出则截断）
+    SUMMARY_MAX_CHARS = 24000
+
+    def _resolve_target_source(self, question: str) -> str:
+        """
+        判断用户想总结哪个文档：
+        1) 问题里出现完整文件名 → 精确匹配
+        2) 问题里出现"像文件名"的词（去扩展名后是某来源的一部分）→ 模糊匹配
+           （如用户写"攻略.txt"，库里是"攻略提示.txt"，靠"攻略"也能命中）
+        3) 知识库里只有一个文档 → 就是它
+        4) 多文档又无法定位 → 返回 None（表示拼接全部文档）
+        """
+        sources = self.vector_store.list_sources()
+        if not sources:
+            return ""
+        # 1) 精确：完整文件名出现在问题里
+        for s in sources:
+            if s and s in question:
+                return s
+        # 2) 模糊：抽取问题里"xxx.txt/pdf/docx/md"的词，去扩展名后部分匹配
+        named = re.findall(r"[\w一-鿿]+\.(?:txt|pdf|docx|md)", question, re.I)
+        for token in named:
+            stem = token.rsplit(".", 1)[0]
+            for s in sources:
+                if stem and stem in s:
+                    return s
+        # 3) 只有一个文档：就是它
+        if len(sources) == 1:
+            return sources[0]
+        return None  # 多文档且无法定位
+
+    def summarize_doc_node(self, state: AgentState) -> Dict[str, Any]:
+        """
+        文档总结节点：取出目标文档的【全部切片】（而非 top-k）拼成全文，
+        交给 build_prompt/generate_answer 做整篇概括。这是 RAG top-k 检索
+        覆盖不到的"通篇了解"需求。
+        """
+        question = state["question"]
+        sources = self.vector_store.list_sources()
+        if not sources:
+            return {"summary_context": "（知识库为空，请先上传文档）"}
+
+        target = self._resolve_target_source(question)
+        note = ""
+        if target:
+            label = target
+            full = self.vector_store.get_document(target)
+        else:
+            # 多个文档又无法定位：拼接全部并标注来源，同时明确告知用户
+            label = f"知识库全部 {len(sources)} 个文档"
+            full = "\n\n".join(
+                f"【文档：{s}】\n{self.vector_store.get_document(s)}" for s in sources
+            )
+            note = (
+                f"> ℹ️ 未能从你的问题里定位到具体文档，已对知识库中全部 "
+                f"{len(sources)} 个文档做整体概括。如需针对某个文件，请在问题里"
+                f"写明完整文件名（如\"员工手册.docx 讲了什么\"）。\n\n"
+            )
+
+        # 截断保护：超长内容单次喂不下，先截断；并生成一条对用户透明的提示
+        # （完整方案是 Map-Reduce 分段总结，此处按性价比保留单次总结 + 诚实告知）
+        orig_len = len(full)
+        if orig_len > self.SUMMARY_MAX_CHARS:
+            full = full[: self.SUMMARY_MAX_CHARS] + "\n...(后续内容略)"
+            pct = round(self.SUMMARY_MAX_CHARS / orig_len * 100)
+            note += (
+                f"> ⚠️ 内容较长（约 {orig_len} 字），受模型上下文限制，"
+                f"本次仅基于前约 {self.SUMMARY_MAX_CHARS} 字（约前 {pct}%）概括。\n\n"
+            )
+
+        return {"summary_context": f"【文档：{label}】\n{full}", "summary_note": note}
+
     def tool_use_node(self, state: AgentState) -> Dict[str, Any]:
         prompt = TOOL_USE_PROMPT.format(question=state["question"])
         response = self.llm.invoke(prompt)
@@ -263,6 +341,12 @@ class AgentWorkflow:
                 context=context_str,
                 question=question
             )
+        elif intent == "文档总结":
+            final_prompt = SUMMARY_PROMPT.format(
+                history=history_text,
+                content=state["summary_context"],
+                question=question
+            )
         else:
             final_prompt = FINAL_ANSWER_PROMPT.format(
                 history=history_text,
@@ -274,7 +358,12 @@ class AgentWorkflow:
     
     def generate_answer_node(self, state: AgentState) -> Dict[str, Any]:
         llm_response = self.llm.invoke(state["final_prompt"])
-        return {"answer": llm_response.content}
+        answer = llm_response.content
+        # 文档总结被截断时，在答案开头加一条对用户透明的提示
+        note = state.get("summary_note", "")
+        if note:
+            answer = note + answer
+        return {"answer": answer}
     
     def proactive_question_node(self, state: AgentState) -> Dict[str, Any]:
         if state.get("intent") == "知识库RAG问答" and state.get("question") and state.get("answer"):
@@ -318,6 +407,8 @@ class AgentWorkflow:
             "intent": "",
             "general_answer_content": "",
             "rag_context": [],
+            "summary_context": "",
+            "summary_note": "",
             "tool_result": "",
             "final_prompt": "",
             "answer": "",

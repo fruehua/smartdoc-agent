@@ -6,11 +6,13 @@ __pycache__/
 *.pyo
 .git/
 .venv/
+.venv-eval/
 venv/
 test_results_*.json
 *.whl
 *.tar.gz
 evaluation/*.csv
+evaluation/*.log
 .DS_Store
 .vscode/
 .idea/

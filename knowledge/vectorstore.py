@@ -20,7 +20,13 @@ class VectorStore:
 
     #把切好的文档片段，批量存进向量数据库
     def add_documents(self, chunks, source_name="文档"):
-        """添加文本块到向量数据库"""
+        """
+        添加文本块到向量数据库。
+        重传即替换：先删掉同名来源的旧切片，再写入新切片，
+        这样更新单个文档时无需清空全库，也不会残留孤儿切片。
+        """
+        # 先删除该来源已有的切片（不存在则无影响），实现覆盖更新
+        self.collection.delete(where={"source": source_name})
         #给每一段文本生成唯一 ID
         ids = [f"{source_name}_{i}" for i in range(len(chunks))]
         #给每一段文本生成元数据（来自哪个文档的第几个片段）
@@ -35,6 +41,34 @@ class VectorStore:
             metadatas=metadatas
         )
         print(f"已存入{len(chunks)}个文档切片")
+
+    def list_sources(self) -> list:
+        """列出知识库里所有不同的文档来源名"""
+        if self.collection.count() == 0:
+            return []
+        data = self.collection.get(include=["metadatas"])
+        return sorted({m["source"] for m in data["metadatas"]})
+
+    def get_document(self, source: str) -> str:
+        """取出某个来源的全部切片，按 chunk_index 还原顺序拼成全文"""
+        data = self.collection.get(
+            where={"source": source}, include=["documents", "metadatas"]
+        )
+        if not data["documents"]:
+            return ""
+        pairs = sorted(
+            zip(data["documents"], data["metadatas"]),
+            key=lambda x: x[1].get("chunk_index", 0),
+        )
+        return "\n".join(doc for doc, _ in pairs)
+
+    def clear(self):
+        """清空知识库：删除集合内所有切片（删掉集合再重建同名空集合）"""
+        self.client.delete_collection(name="samrt_agent_docs")
+        self.collection = self.client.get_or_create_collection(
+            name="samrt_agent_docs",
+            metadata={"hnsw:space": "cosine"})
+        print("知识库已清空")
 
     def search(self, query, top_k=5, max_distance=None):
         """

@@ -19,7 +19,7 @@ test_results_*.json
 *.whl
 *.tar.gz
 evaluation/*.csv
-evaluation/*.log
+*.log
 
 # 个人开发笔记（不上传）
 项目中遇到的问题.txt

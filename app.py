@@ -211,6 +211,14 @@ def extract_pdf_text(tmp_file_path: str) -> str:
     return content if content and len(content.strip()) >= 50 else None
 
 
+def extract_docx_text(data: bytes) -> str:
+    """从 .docx 字节流提取文本（按段落拼接，跳过空行）"""
+    import io
+    from docx import Document
+    doc = Document(io.BytesIO(data))
+    return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+
+
 def intent_to_mode_class(intent: str) -> str:
     """根据意图标签映射 CSS 模式样式类"""
     if "RAG" in intent:
@@ -250,8 +258,8 @@ with st.sidebar:
     # 文件上传
     st.markdown("**📤 上传文档**")
     uploaded_files = st.file_uploader(
-        "支持 .txt、.md、.pdf",
-        type=["txt", "md", "pdf"],
+        "支持 .txt、.md、.pdf、.docx",
+        type=["txt", "md", "pdf", "docx"],
         accept_multiple_files=True,
         label_visibility="collapsed"
     )
@@ -261,13 +269,16 @@ with st.sidebar:
             if uploaded_file.name not in st.session_state.uploaded_files:
                 with st.spinner(f"处理中: {uploaded_file.name}"):
                     try:
-                        if uploaded_file.type == "application/pdf":
+                        name_lower = uploaded_file.name.lower()
+                        if name_lower.endswith(".pdf"):
                             with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
                                 tmp_file.write(uploaded_file.getvalue())
                                 tmp_file_path = tmp_file.name
 
                             content = extract_pdf_text(tmp_file_path) or (f"[PDF文档] " + uploaded_file.name)
                             os.unlink(tmp_file_path)
+                        elif name_lower.endswith(".docx"):
+                            content = extract_docx_text(uploaded_file.getvalue())
                         else:
                             content = uploaded_file.getvalue().decode("utf-8")
                         
@@ -290,6 +301,7 @@ with st.sidebar:
             st.text(f"• {filename}")
         
         if st.button("🗑️ 清空知识库", use_container_width=True):
+            st.session_state.vector_store.clear()   # 真正清空向量库，而不只是清列表
             st.session_state.uploaded_files = []
             st.rerun()
     
