@@ -21,8 +21,9 @@ test_results_*.json
 evaluation/*.csv
 *.log
 
-# 个人开发笔记（不上传）
+# 个人开发笔记 / 简历素材（不上传）
 项目中遇到的问题.txt
+项目一简历素材.md
 
 # 系统/编辑器
 .DS_Store
