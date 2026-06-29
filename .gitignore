@@ -7,12 +7,22 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.venv-eval/
 venv/
 env/
 
 # 向量库与本地数据（体积大、可重建）
 chroma_db/
 test_results_*.json
+
+# 依赖安装产物 / 评测中间结果（不应入库）
+*.whl
+*.tar.gz
+evaluation/*.csv
+evaluation/*.log
+
+# 个人开发笔记（不上传）
+项目中遇到的问题.txt
 
 # 系统/编辑器
 .DS_Store
@@ -21,4 +31,5 @@ __MACOSX/
 .idea/
 .vscode/
 .coze
-chroma_cmrc/
+chroma_longbench/
+chroma_multifieldqa/

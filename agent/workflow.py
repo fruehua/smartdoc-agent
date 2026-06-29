@@ -136,38 +136,15 @@ class AgentWorkflow:
         """
         RAG 检索节点。
         完整管线：查询改写(可选) → 多查询检索(可选混合检索) → 合并去重 → 重排(可选) → top5
+        与 retrieve() 共享同一套管线实现。
         """
-        question = state["question"]
-        use_query_rewrite = state.get("use_query_rewrite", True)
-        use_hybrid = state.get("use_hybrid", True)
-        use_rerank = state.get("use_rerank", True)
-
-        # Step 1: 查询改写 → 多查询
-        if use_query_rewrite:
-            queries = self._rewrite_query(question)
-        else:
-            queries = [question]
-
-        # Step 2: 每个查询分别检索
-        all_candidates_list = []
-        for q in queries:
-            if use_hybrid:
-                candidates = self.hybrid_retriever.hybrid_search(
-                    q, top_k=20, vector_top_k=20
-                )
-            else:
-                candidates = self.vector_store.search(q, top_k=20, max_distance=1.0)
-            all_candidates_list.append(candidates)
-
-        # Step 3: 合并多查询结果（按 content 去重）
-        merged = self._merge_candidates(all_candidates_list)
-
-        # Step 4: 重排（可选）
-        if use_rerank and merged:
-            results = self.reranker.rerank(question, merged, top_k=5)
-        else:
-            results = merged[:5]
-
+        results = self.retrieve(
+            state["question"],
+            top_k=5,
+            use_hybrid=state.get("use_hybrid", True),
+            use_rerank=state.get("use_rerank", True),
+            use_query_rewrite=state.get("use_query_rewrite", True),
+        )
         return {"rag_context": results}
 
     def _rewrite_query(self, question: str) -> list[str]:
@@ -216,10 +193,8 @@ class AgentWorkflow:
                  use_rerank: bool = False,
                  use_query_rewrite: bool = False) -> list[dict]:
         """
-        仅检索入口：运行完整的 RAG 检索管线（改写→检索→合并→重排），
-        但不调用 LLM 生成答案。供消融评测直接调用，保证测的是真实管线。
-
-        与 rag_qa_node 共享相同的逻辑路径。
+        运行完整的 RAG 检索管线（改写→检索→合并→重排），不调用 LLM 生成答案。
+        被 rag_qa_node 和消融评测共用，保证测的是同一条真实管线。
 
         Args:
             query: 用户查询
@@ -265,12 +240,7 @@ class AgentWorkflow:
         response = self.llm.invoke(prompt)
         expression = response.content.strip()
         
-        try:
-            result = calculater(expression)
-            tool_result = f"工具调用结果: {expression} = {result}"
-        except:
-            tool_result = f"工具调用失败: 无法解析表达式 {expression}"
-        
+        tool_result = f"工具调用结果: {expression} = {calculater(expression)}"
         return {"tool_result": tool_result}
     
     def build_prompt_node(self, state: AgentState) -> Dict[str, Any]:
@@ -304,8 +274,7 @@ class AgentWorkflow:
     
     def generate_answer_node(self, state: AgentState) -> Dict[str, Any]:
         llm_response = self.llm.invoke(state["final_prompt"])
-        state["answer"] = llm_response.content
-        return state
+        return {"answer": llm_response.content}
     
     def proactive_question_node(self, state: AgentState) -> Dict[str, Any]:
         if state.get("intent") == "知识库RAG问答" and state.get("question") and state.get("answer"):
@@ -317,7 +286,7 @@ class AgentWorkflow:
                 response = self.llm.invoke(prompt)
                 proactive_q = response.content.strip()
                 return {"proactive_question": proactive_q}
-            except:
+            except Exception:
                 pass
         return {"proactive_question": ""}
     

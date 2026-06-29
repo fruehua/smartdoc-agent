@@ -6,7 +6,6 @@ SmartDoc - 智能文档问答系统
 import os
 import sys
 import tempfile
-import subprocess
 
 # 把当前目录加入Python路径（避免导入问题）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -153,6 +152,83 @@ def init_session_state():
         st.session_state.message_count = 0
 
 
+def extract_pdf_text(tmp_file_path: str) -> str:
+    """提取 PDF 文本：先用 PyMuPDF，失败则 PyPDF2，仍失败（如扫描件）则 OCR 兜底"""
+    content = None
+
+    # 方法1：使用 PyMuPDF 提取文本
+    try:
+        import fitz
+        doc = fitz.open(tmp_file_path)
+        content_parts = []
+        for page_num in range(len(doc)):
+            text = doc[page_num].get_text()
+            if text and text.strip():
+                content_parts.append(text)
+        doc.close()
+        if content_parts:
+            content = "\n".join(content_parts)
+    except ImportError:
+        pass
+
+    # 方法2：如果 PyMuPDF 没提取到，尝试 PyPDF2
+    if not content:
+        try:
+            from PyPDF2 import PdfReader
+            reader = PdfReader(tmp_file_path)
+            content_parts = []
+            for page in reader.pages:
+                text = page.extract_text()
+                if text and text.strip():
+                    content_parts.append(text)
+            if content_parts:
+                content = "\n".join(content_parts)
+        except ImportError:
+            pass
+
+    # 方法3：扫描件 OCR（作为备选）
+    if not content or len(content.strip()) < 50:
+        try:
+            import fitz
+            import io
+            from PIL import Image
+            import pytesseract
+
+            doc = fitz.open(tmp_file_path)
+            ocr_parts = []
+            for page_num in range(len(doc)):
+                pix = doc[page_num].get_pixmap(dpi=200)
+                img = Image.open(io.BytesIO(pix.tobytes("png")))
+                text = pytesseract.image_to_string(img, lang='chi_sim+eng')
+                if text.strip():
+                    ocr_parts.append(text)
+            doc.close()
+            if ocr_parts:
+                content = "\n".join(ocr_parts)
+        except ImportError:
+            pass
+
+    return content if content and len(content.strip()) >= 50 else None
+
+
+def intent_to_mode_class(intent: str) -> str:
+    """根据意图标签映射 CSS 模式样式类"""
+    if "RAG" in intent:
+        return "mode-rag"
+    if "普通" in intent:
+        return "mode-general"
+    return "mode-tool"
+
+
+def render_proactive_question(proactive_q: str):
+    """渲染主动提问提示框"""
+    st.markdown(f"""
+    <div class="proactive-question">
+        💬 <strong>您可能还想了解：</strong> {proactive_q}
+    </div>
+    """, unsafe_allow_html=True)
+
+
 init_session_state()
 
 
@@ -189,70 +265,8 @@ with st.sidebar:
                             with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
                                 tmp_file.write(uploaded_file.getvalue())
                                 tmp_file_path = tmp_file.name
-                            
-                            content = None
-                            
-                            # 方法1：使用 PyMuPDF 提取文本
-                            try:
-                                import fitz
-                                doc = fitz.open(tmp_file_path)
-                                content_parts = []
-                                for page_num in range(len(doc)):
-                                    page = doc[page_num]
-                                    text = page.get_text()
-                                    if text and text.strip():
-                                        content_parts.append(text)
-                                doc.close()
-                                if content_parts:
-                                    content = "\n".join(content_parts)
-                            except ImportError:
-                                pass
-                            
-                            # 方法2：如果 PyMuPDF 没提取到，尝试 PyPDF2
-                            if not content:
-                                try:
-                                    from PyPDF2 import PdfReader
-                                    reader = PdfReader(tmp_file_path)
-                                    content_parts = []
-                                    for page in reader.pages:
-                                        text = page.extract_text()
-                                        if text and text.strip():
-                                            content_parts.append(text)
-                                    if content_parts:
-                                        content = "\n".join(content_parts)
-                                except ImportError:
-                                    pass
-                            
-                            # 方法3：扫描件 OCR（作为备选）
-                            if not content or len(content.strip()) < 50:
-                                try:
-                                    import fitz
-                                    import io
-                                    from PIL import Image
-                                    import pytesseract
-                                    
-                                    doc = fitz.open(tmp_file_path)
-                                    ocr_parts = []
-                                    for page_num in range(len(doc)):
-                                        page = doc[page_num]
-                                        # 将页面转为图片
-                                        pix = page.get_pixmap(dpi=200)
-                                        img_data = pix.tobytes("png")
-                                        img = Image.open(io.BytesIO(img_data))
-                                        # OCR 识别
-                                        text = pytesseract.image_to_string(img, lang='chi_sim+eng')
-                                        if text.strip():
-                                            ocr_parts.append(text)
-                                    doc.close()
-                                    if ocr_parts:
-                                        content = "\n".join(ocr_parts)
-                                except ImportError:
-                                    pass
-                            
-                            # 最终兜底
-                            if not content or len(content.strip()) < 50:
-                                content = f"[PDF文档] " + uploaded_file.name
-                            
+
+                            content = extract_pdf_text(tmp_file_path) or (f"[PDF文档] " + uploaded_file.name)
                             os.unlink(tmp_file_path)
                         else:
                             content = uploaded_file.getvalue().decode("utf-8")
@@ -330,17 +344,12 @@ for message in st.session_state.chat_history:
             
             # 显示主动提问
             if message.get("proactive_question"):
-                st.markdown(f"""
-                <div class="proactive-question">
-                    💬 <strong>您可能还想了解：</strong> {message['proactive_question']}
-                </div>
-                """, unsafe_allow_html=True)
-            
+                render_proactive_question(message["proactive_question"])
+
             # 显示模式标签
             if message.get("intent"):
                 intent = message["intent"]
-                mode_class = "mode-rag" if "RAG" in intent else ("mode-general" if "普通" in intent else "mode-tool")
-                st.markdown(f'<span class="mode-tag {mode_class}">{intent}</span>', unsafe_allow_html=True)
+                st.markdown(f'<span class="mode-tag {intent_to_mode_class(intent)}">{intent}</span>', unsafe_allow_html=True)
 
 
 # 处理快捷问题
@@ -382,16 +391,11 @@ if user_input:
                 
                 # 主动提问
                 if proactive_q:
-                    st.markdown(f"""
-                    <div class="proactive-question">
-                        💬 <strong>您可能还想了解：</strong> {proactive_q}
-                    </div>
-                    """, unsafe_allow_html=True)
-                
+                    render_proactive_question(proactive_q)
+
                 # 模式标签
                 if intent:
-                    mode_class = "mode-rag" if "RAG" in intent else ("mode-general" if "普通" in intent else "mode-tool")
-                    st.markdown(f'<span class="mode-tag {mode_class}">{intent}</span>', unsafe_allow_html=True)
+                    st.markdown(f'<span class="mode-tag {intent_to_mode_class(intent)}">{intent}</span>', unsafe_allow_html=True)
                 
                 # 保存到历史
                 st.session_state.chat_history.append({

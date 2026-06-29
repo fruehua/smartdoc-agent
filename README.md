@@ -133,13 +133,16 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 ## 📊 质量评测
 
-`evaluation/` 提供自动化评测：对一批测试问题让 Agent 作答，再用 LLM 从 **相关性 / 准确性 / 完整性 / 流畅性** 四个维度打分并汇总平均分。
+`evaluation/eval.py` 提供统一的自动化评测入口，分两段：
+
+- **检索消融实验**：基于 LongBench 中文段落检索子集(passage_retrieval_zh)，对比 C0-C4 五种配置，用 **Hit@5 / MRR@5** 量化混合检索、重排、查询改写三项技术各自的独立贡献。任务是用一段摘要从长文的 30 个段落中定位原段落，所有样本段落汇入同一库形成跨样本干扰，目标段落要在上千段落中被精准定位，评分更贴近真实、不再虚高。
+- **Ragas 答案质量评测**：用 Ragas 标准四指标（**忠实度 / 答案相关性 / 上下文精确率 / 召回率**）评估最终答案质量，并做"基线(全关) vs 全开管线"A/B 对比，回答整套优化方案对答案质量的整体提升幅度。
 
 ```bash
-python evaluation/run_tests.py
+python evaluation/eval.py                  # 两段都跑
+python evaluation/eval.py --retrieval-only  # 只跑检索消融
+python evaluation/eval.py --ragas-only      # 只跑 Ragas 答案质量
 ```
-
-> 当前评测为 LLM-as-judge（单模型自评），存在自评偏见、缺少客观标准等局限；后续计划接入 Ragas、引入参考答案与人工抽检校准（见 Roadmap）。
 
 ---
 
@@ -181,8 +184,9 @@ agent_program/
 ## 🗺️ Roadmap（已知限制与计划）
 
 - [x] `/chat` 增加 `session_id`，支持多用户独立会话记忆（已完成）
-- [x] 评测接入 **Ragas**：忠实度 / 答案相关性 / 上下文精确率 / 召回率四指标（已完成，见 `evaluation/ragas_eval.py`）
-- [x] 检索增强：**两阶段检索 + 重排（bge-reranker）**，并用 Ragas 做开/关 A/B 对比（已完成）
+- [x] 评测接入 **Ragas**：忠实度 / 答案相关性 / 上下文精确率 / 召回率四指标（已完成，见 `evaluation/eval.py`）
+- [x] 检索增强：**两阶段检索 + 重排（bge-reranker）**，并用 Ragas 做基线 vs 全开管线 A/B 对比（已完成）
+- [x] 检索消融实验：LongBench 长文档 + C0-C4 五配置，量化混合检索/重排/查询改写各自贡献（已完成，见 `evaluation/eval.py`）
 - [ ] 会话记忆改为 Redis 等带过期时间的存储（当前为内存字典）
 - [ ] 混合检索（向量 + 关键词 BM25）
 - [ ] 接入可观测（LangSmith）与结构化日志

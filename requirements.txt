@@ -36,10 +36,12 @@ python-dotenv>=1.0.0
 python-docx>=1.1.0
 
 # RAG 评测框架（Ragas）及其依赖
+# 注：datasets/pandas 加版本上限，避免装到 datasets 5.x / pandas 3.x
+# 连带升级 tokenizers、huggingface-hub 而与 transformers 冲突
 ragas>=0.2.0
 langchain-huggingface>=0.1.0
-datasets>=2.16.0
-pandas>=2.0.0
+datasets>=2.16.0,<3.0
+pandas>=2.0.0,<3.0
 
 # 接口数据校验(FastAPI 依赖，显式列出)
 pydantic>=2.0
